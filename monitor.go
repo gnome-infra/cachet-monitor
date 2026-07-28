@@ -58,9 +58,10 @@ type AbstractMonitor struct {
 
 	history []bool
 	// lagHistory     []float32
-	lastFailReason string
-	incident       *Incident
-	config         *CachetMonitor
+	lastFailReason  string
+	incident        *Incident
+	config          *CachetMonitor
+	componentUpdate *ComponentUpdate
 
 	// Closed when mon.Stop() is called
 	stopC chan bool
@@ -186,6 +187,12 @@ func (mon *AbstractMonitor) tick(iface MonitorInterface) {
 
 }
 
+const (
+	// Component status constants
+	ComponentOperational = 1
+	ComponentMajorOutage = 4
+)
+
 // AnalyseData decides if the monitor is statistically up or down and creates / resolves an incident
 func (mon *AbstractMonitor) AnalyseData() {
 
@@ -214,51 +221,84 @@ func (mon *AbstractMonitor) AnalyseData() {
 
 	if !currentIsUp {
 		// create incident
-		tplData := getTemplateData(mon)
-		tplData["FailReason"] = mon.lastFailReason
+		if mon.config.AdditionalConfig.IncidentCreation {
+			tplData := getTemplateData(mon)
+			tplData["FailReason"] = mon.lastFailReason
 
-		subject, message := mon.Template.Investigating.Exec(tplData)
+			subject, message := mon.Template.Investigating.Exec(tplData)
 
-		if mon.incident == nil {
-			mon.incident = &Incident{
-				Name:         subject,
-				ComponentID:  mon.ComponentID,
-				Message:      message,
-				Notify:       true,
-				incidentTime: time.Now(),
+			if mon.incident == nil {
+				mon.incident = &Incident{
+					Name:         subject,
+					ComponentID:  mon.ComponentID,
+					Message:      message,
+					Notify:       true,
+					incidentTime: time.Now(),
+				}
+				// is down, create an incident
+				l.Infof("creating incident. Monitor is down: %v", mon.lastFailReason)
+			} else {
+				mon.incident.Message = message
 			}
-			// is down, create an incident
-			l.Infof("creating incident. Monitor is down: %v", mon.lastFailReason)
+
+			// set investigating status
+			mon.incident.SetInvestigating()
+			// create/update incident
+			if err, _ := mon.incident.Send(mon.config); err != nil {
+				l.Printf("Error sending incident: %v", err)
+			}
 		} else {
-			mon.incident.Message = message
+			if mon.componentUpdate == nil {
+				mon.componentUpdate = &ComponentUpdate{
+					Status: ComponentMajorOutage,
+					ID:     mon.ComponentID,
+				}
+
+				l.Infof("creating component update. Status will be set to major outage")
+			} else {
+				mon.componentUpdate.Status = ComponentMajorOutage
+			}
+
+			if err := mon.componentUpdate.UpdateStatus(mon.config); err != nil {
+				l.Printf("Error updating component status: %v", err)
+			}
 		}
 
-		// set investigating status
-		mon.incident.SetInvestigating()
-		// create/update incident
-		if err, _ := mon.incident.Send(mon.config); err != nil {
-			l.Printf("Error sending incident: %v", err)
-		}
-
-	} else if mon.incident != nil && currentIsUp {
+	} else if mon.incident != nil && currentIsUp || currentIsUp {
 		// was down, an incident existed
 		// its now ok, make it resolved
 
 		// resolve incident
-		tplData := getTemplateData(mon)
-		tplData["downSeconds"] = fmt.Sprintf("%.2f", time.Since(mon.incident.incidentTime).Seconds())
+		if mon.config.AdditionalConfig.IncidentCreation {
+			tplData := getTemplateData(mon)
+			tplData["downSeconds"] = fmt.Sprintf("%.2f", time.Since(mon.incident.incidentTime).Seconds())
 
-		subject, message := mon.Template.Fixed.Exec(tplData)
-		mon.incident.Name = subject
-		mon.incident.Message = message
-		mon.incident.SetFixed()
+			subject, message := mon.Template.Fixed.Exec(tplData)
+			mon.incident.Name = subject
+			mon.incident.Message = message
 
-		if err, _ := mon.incident.Send(mon.config); err != nil {
-			l.Printf("Error sending incident: %v", err)
+			mon.incident.SetFixed()
+
+			if err, _ := mon.incident.Send(mon.config); err != nil {
+				l.Printf("Error sending incident: %v", err)
+			} else {
+				// clean history
+				mon.lastFailReason = ""
+				mon.incident = nil
+			}
 		} else {
-			// clean history
-			mon.lastFailReason = ""
-			mon.incident = nil
+			if mon.componentUpdate == nil {
+				mon.componentUpdate = &ComponentUpdate{
+					Status: ComponentOperational,
+					ID:     mon.ComponentID,
+				}
+				l.Infof("creating component update. Status will be set to operational")
+			} else {
+				mon.componentUpdate.Status = ComponentOperational
+			}
+			if err := mon.componentUpdate.UpdateStatus(mon.config); err != nil {
+				l.Printf("Error updating component status: %v", err)
+			}
 		}
 	}
 

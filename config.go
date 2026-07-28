@@ -10,13 +10,18 @@ import (
 )
 
 type CachetMonitor struct {
-	SystemName  string                   `json:"system_name" yaml:"system_name"`
-	DateFormat  string                   `json:"date_format" yaml:"date_format"`
-	API         CachetAPI                `json:"api"`
-	RawMonitors []map[string]interface{} `json:"monitors" yaml:"monitors"`
+	SystemName       string                   `json:"system_name" yaml:"system_name"`
+	DateFormat       string                   `json:"date_format" yaml:"date_format"`
+	API              CachetAPI                `json:"api"`
+	AdditionalConfig CachetAdditionalConfig   `json:"additional_config" yaml:"additional_config"`
+	RawMonitors      []map[string]interface{} `json:"monitors" yaml:"monitors"`
 
 	Monitors  []MonitorInterface `json:"-" yaml:"-"`
 	Immediate bool               `json:"-" yaml:"-"`
+}
+
+type CachetAdditionalConfig struct {
+	IncidentCreation bool `json:"incident_creation" yaml:"incident_creation"`
 }
 
 // Validate configuration

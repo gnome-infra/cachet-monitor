@@ -74,7 +74,7 @@ func (api CachetAPI) GetConfigurationFromRemote() (*CachetMonitor, error) {
 // GetAllComponents func
 func (api CachetAPI) GetAllComponents() ([]Datum, error) {
 	res, err := req.Get(fmt.Sprintf("%v/%v", api.URL, "components?per_page=100000"), req.Header{
-		"X-Cachet-Token": api.Token,
+		"Authorization": "Bearer " + api.Token,
 	})
 
 	if err != nil {
@@ -128,7 +128,7 @@ func (api CachetAPI) NewRequest(requestType, url string, reqBody []byte) (*http.
 	req, err := http.NewRequest(requestType, api.URL+url, bytes.NewBuffer(reqBody))
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Cachet-Token", api.Token)
+	req.Header.Set("Authorization", "Bearer "+api.Token)
 
 	transport := http.DefaultTransport.(*http.Transport)
 	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: api.Insecure}
@@ -159,14 +159,14 @@ func (api CachetAPI) GetComponentStatus(componentID int) (int, error) {
 	}
 
 	if resp.StatusCode != 200 {
-		return 0, fmt.Errorf("Invalid status code. Received %d", resp.StatusCode)
+		return 0, fmt.Errorf("invalid status code: received %d, component not found with id: %v",
+			resp.StatusCode, componentID)
 	}
 
-	data := IncidentResponse{}
-
-	if err := json.Unmarshal(body.Data, &data); err != nil {
-		return 0, fmt.Errorf("Cannot parse component body: %v. Err = %v", string(body.Data), err)
+	var response ComponentResponse
+	if err := json.Unmarshal(body.Data, &response); err != nil {
+		return 0, fmt.Errorf("cannot parse component response: %v. err = %v", string(body.Data), err)
 	}
 
-	return int(data.Status), nil
+	return response.Attributes.Status.Value, nil
 }
